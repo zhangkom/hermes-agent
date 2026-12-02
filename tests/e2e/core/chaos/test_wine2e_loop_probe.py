@@ -32,7 +32,7 @@ def _round(gw, label):
         gw.send_user(f"{label} on {chat}", chat=chat)
     for chat, since in marks:
         assert gw.wait_for(lambda e, c=chat: e.ev == "send" and e.data.get("chat") == c
-                           and "home channel" not in (e.data.get("text") or ""), 180, chat, since=since)
+                           and "loop probe reply" in (e.data.get("text") or ""), 180, chat, since=since)
 
 
 def _audit(gw, op):
@@ -43,7 +43,7 @@ def _audit(gw, op):
 
 @pytest.mark.parametrize("slow_ms", [0, 50, 250])
 def test_wine2e_loop_probe(tmp_path, slow_ms):
-    srv = FakeLLMServer(script=lambda _rec: Text("loop probe reply"))
+    srv = FakeLLMServer(script=lambda _rec: Text("loop probe reply"), aux=lambda _rec: Text("loop probe reply"))
     srv.start()
     extra = "gateway:\n  multiplex_profiles: true\n  loop_watchdog: false\n  profile_routes:\n" + _routes()
     gw = GatewayProc(tmp_path, srv.base_url, tag=new_tag(), extra_config=extra, extra_env={
