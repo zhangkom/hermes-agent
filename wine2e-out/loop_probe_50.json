@@ -1,0 +1,11 @@
+{
+ "platform": "linux",
+ "profiles": 6,
+ "turns": 18,
+ "slow_open_ms": 50,
+ "loop_profile_file_opens": 0,
+ "max_loop_gap_s": 0.121,
+ "p90_loop_gap_s": 0.116,
+ "turn_rounds_wall_s": 2.69,
+ "first_stack": []
+}
