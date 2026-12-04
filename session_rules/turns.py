@@ -16,6 +16,7 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from persistence.conversation.messages import CONTENT_JSON_PREFIX, CONTENT_REFUSED_DISPLAY_KIND
+from session_rules.message_timestamps import strip_gateway_timestamp_prefixes
 
 logger = logging.getLogger(__name__)
 
@@ -584,7 +585,7 @@ def _is_synthetic_compression_user_turn(message: Any) -> bool:
         return False
     if _is_context_summary_message(message):
         return True
-    text = _content_text_for_contains(message.get("content")).strip()
+    text = strip_gateway_timestamp_prefixes(_content_text_for_contains(message.get("content")).strip()).strip()
     return text in {
         COMPRESSION_CONTINUATION_USER_CONTENT, _LEGACY_COMPRESSION_CONTINUATION_USER_CONTENT,
         MAX_ITERATIONS_SUMMARY_REQUEST, _CODEX_INCOMPLETE_NUDGE, _CODEX_ACK_CONTINUATION_NUDGE,
