@@ -51,6 +51,13 @@ interface GoalSectionProps {
   onFeedback: (error: string | null, success: string | null) => void
 }
 
+function isBlockedGoal(
+  state: SessionControlGoal['status'] | 'waiting',
+  verdict: SessionControlGoal['last_verdict']
+): boolean {
+  return state === 'paused' && verdict === 'blocked'
+}
+
 export const SessionControlGoalSection = memo(function SessionControlGoalSection({
   goal,
   sessionId,
@@ -153,26 +160,25 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
       : goal.status === 'done'
         ? 'done'
         : 'active'
+  const isBlocked = isBlockedGoal(visibleState, goal.last_verdict)
 
-  const iconClass =
-    goal.last_verdict === 'blocked'
-      ? 'text-red-500'
-      : visibleState === 'done'
-        ? 'text-muted-foreground/70'
-        : visibleState === 'active'
-          ? 'text-emerald-500'
-          : 'text-amber-500'
+  const iconClass = isBlocked
+    ? 'text-red-500'
+    : visibleState === 'done'
+      ? 'text-muted-foreground/70'
+      : visibleState === 'active'
+        ? 'text-emerald-500'
+        : 'text-amber-500'
 
-  const stateLabel =
-    goal.last_verdict === 'blocked'
-      ? s.goalBlocked
-      : visibleState === 'waiting'
-        ? s.goalWaiting
-        : visibleState === 'paused'
-          ? s.goalPaused
-          : visibleState === 'done'
-            ? s.goalDone
-            : s.goalActive
+  const stateLabel = isBlocked
+    ? s.goalBlocked
+    : visibleState === 'waiting'
+      ? s.goalWaiting
+      : visibleState === 'paused'
+        ? s.goalPaused
+        : visibleState === 'done'
+          ? s.goalDone
+          : s.goalActive
 
   const headerLabel =
     visibleState === 'done'

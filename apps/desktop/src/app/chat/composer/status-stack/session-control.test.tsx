@@ -155,6 +155,29 @@ describe('ComposerStatusStack session-control UI', () => {
     clearQueuedPrompts('stored-1')
   })
 
+  it.each<{
+    goal: Partial<SessionControlGoal>
+    label: string
+    color: string
+  }>([
+    { goal: { status: 'active', last_verdict: 'blocked' }, label: 'Goal active', color: 'text-emerald-500' },
+    { goal: { status: 'paused', last_verdict: 'blocked' }, label: 'Goal blocked', color: 'text-red-500' },
+    { goal: { status: 'paused', last_verdict: 'continue' }, label: 'Goal paused', color: 'text-amber-500' },
+    { goal: { status: 'done', last_verdict: 'blocked' }, label: 'Goal done', color: 'text-muted-foreground/70' },
+    {
+      goal: { status: 'active', last_verdict: 'blocked', wait_barrier: { type: 'pid', target: 42, reason: 'test' } },
+      label: 'Goal waiting',
+      color: 'text-amber-500'
+    }
+  ])('shows $label for the current goal state after a prior verdict', ({ goal, label, color }) => {
+    $sessionControlBySession.set({ [SID]: mockEntry({ snapshot: sampleSnapshot({ goal: sampleGoal(goal) }) }) })
+
+    renderStack()
+
+    const header = screen.getByRole('button', { name: new RegExp(label) })
+    expect(header.querySelector('.status-section-icon')?.firstElementChild?.classList.contains(color)).toBe(true)
+  })
+
   // 1. initial structured hydration on mount; old-gateway/legacy goal remains until supported
   // 1. initial structured hydration on mount; old-gateway/legacy goal remains until supported
   it('calls refreshSessionControl on mount and keeps legacy goal while capability is unknown/unsupported', () => {
