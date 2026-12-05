@@ -9,9 +9,11 @@ it again: "Unknown provider '<name>'" for that profile, and no row in the model 
 
 from __future__ import annotations
 
+import os
 import sys
 import textwrap
 import threading
+import time
 import types
 
 import pytest
@@ -171,6 +173,87 @@ def _write_provider_plugin(home, name, init):
     plugin.mkdir(parents=True)
     (plugin / "plugin.yaml").write_text(f"name: {name}\nkind: model-provider\nversion: 1.0\n", encoding="utf-8")
     (plugin / "__init__.py").write_text(init, encoding="utf-8")
+
+
+def test_disabling_a_provider_during_import_does_not_publish_it_after_reload(tmp_path, monkeypatch):
+    import providers
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    _reset_providers()
+    providers.list_providers()
+    gate = types.ModuleType("_disable_during_import_gate")
+    gate.started, gate.release = threading.Event(), threading.Event()
+    monkeypatch.setitem(sys.modules, "_disable_during_import_gate", gate)
+    _write_provider_plugin(tmp_path, "demo-slow", textwrap.dedent("""
+        import _disable_during_import_gate as gate
+        from providers import register_provider
+        from providers.base import ProviderProfile
+        gate.started.set()
+        gate.release.wait(10)
+        register_provider(ProviderProfile(name="demo-slow", auth_type="external_process"))
+    """))
+    worker = threading.Thread(target=providers.get_provider_profile, args=("demo-slow",), daemon=True)
+    try:
+        worker.start()
+        assert gate.started.wait(5)
+        (tmp_path / "config.yaml").write_text("plugins:\n  disabled: [demo-slow]\n", encoding="utf-8")
+        providers.refresh_bound_home()
+    finally:
+        gate.release.set()
+        worker.join(15)
+    assert not worker.is_alive()
+    assert providers.get_provider_profile("demo-slow") is None
+
+
+def test_reenabling_during_a_cancelled_import_publishes_the_provider(tmp_path, monkeypatch):
+    import providers
+    from providers import plugin_reload
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    _reset_providers()
+    providers.list_providers()
+    gate = types.ModuleType("_reenable_during_import_gate")
+    gate.started, gate.release = threading.Event(), threading.Event()
+    monkeypatch.setitem(sys.modules, "_reenable_during_import_gate", gate)
+    _write_provider_plugin(tmp_path, "demo-slow", textwrap.dedent("""
+        import _reenable_during_import_gate as gate
+        from providers import register_provider
+        from providers.base import ProviderProfile
+        gate.started.set()
+        gate.release.wait(10)
+        register_provider(ProviderProfile(name="demo-slow", auth_type="external_process"))
+    """))
+    settled = time.time() - 60
+    os.utime(tmp_path / "plugins", (settled, settled))
+    config = tmp_path / "config.yaml"
+    first = threading.Thread(target=providers.get_provider_profile, args=("demo-slow",), daemon=True)
+    waiting = threading.Event()
+    second = threading.Thread(target=providers.refresh_bound_home, name="reenable", daemon=True)
+    try:
+        first.start()
+        assert gate.started.wait(5)
+        config.write_text("plugins:\n  disabled: [demo-slow]\n", encoding="utf-8")
+        providers.refresh_bound_home()
+        config.write_text("plugins:\n  disabled: []\n", encoding="utf-8")
+        with plugin_reload._in_flight_lock:
+            events = [event for name, (event, _, _) in plugin_reload._in_flight.items() if "demo_slow" in name]
+        assert len(events) == 1
+        original_wait = events[0].wait
+
+        def observe_wait(timeout=None):
+            waiting.set()
+            return original_wait(timeout)
+
+        monkeypatch.setattr(events[0], "wait", observe_wait)
+        second.start()
+        assert waiting.wait(5)
+    finally:
+        gate.release.set()
+        first.join(15)
+        if second.ident is not None:
+            second.join(15)
+    assert not first.is_alive() and not second.is_alive()
+    assert providers.get_provider_profile("demo-slow") is not None
 
 
 def test_a_provider_installed_after_overlapping_scans_reaches_the_auth_registry(tmp_path, monkeypatch):

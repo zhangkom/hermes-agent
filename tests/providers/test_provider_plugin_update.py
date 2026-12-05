@@ -86,6 +86,38 @@ def _forced_sweep():
     return manager
 
 
+def test_disabling_a_loaded_provider_removes_it_until_reenabled(plugin):
+    """A gateway plugin reload must reflect config changes without a restart (#164576)."""
+    from hermes_cli.auth import PROVIDER_REGISTRY
+    from providers import get_provider_profile, list_providers
+
+    config = plugin.parent.parent / "config.yaml"
+    config.write_text("plugins:\n  isolation: in-process\n  disabled: []\n", encoding="utf-8")
+    _write(plugin, 1, extra=True)
+    old = get_provider_profile("demo-provider")
+    assert old is not None
+    assert get_provider_profile("demo-old") is old
+    assert "demo-provider" in PROVIDER_REGISTRY
+    assert "demo-old" in PROVIDER_REGISTRY
+
+    config.write_text("plugins:\n  isolation: in-process\n  disabled: [demo-provider]\n", encoding="utf-8")
+    _forced_sweep()
+
+    assert get_provider_profile("demo-provider") is None
+    assert get_provider_profile("demo-extra") is None
+    assert get_provider_profile("demo-old") is None
+    assert "demo-provider" not in {profile.name for profile in list_providers()}
+    assert "demo-provider" not in PROVIDER_REGISTRY
+    assert "demo-old" not in PROVIDER_REGISTRY
+    assert old.create_client().version == "v1"  # an existing session retains its frozen tree
+
+    config.write_text("plugins:\n  isolation: in-process\n  disabled: []\n", encoding="utf-8")
+    _forced_sweep()
+    assert get_provider_profile("demo-provider") is not None
+    assert get_provider_profile("demo-old") is not None
+    assert "demo-provider" in PROVIDER_REGISTRY
+
+
 @pytest.mark.parametrize("isolation", ["in-process", "host"])
 def test_an_update_serves_new_sessions_whole_while_old_clients_stay_on_their_version(plugin, isolation):
     # Under ``host`` the demo profile overrides create_client, so it is one of the profiles the plugin host

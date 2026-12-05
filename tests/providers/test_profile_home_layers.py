@@ -90,3 +90,48 @@ def test_plugin_installed_after_discovery_is_found_without_a_restart(homes):
 
     assert providers.get_provider_profile("late-install") is not None
     assert "late-install" in {p.name for p in providers.list_providers()}
+
+
+def test_disabling_a_provider_in_one_home_keeps_the_other_homes_provider(homes):
+    import providers
+    from hermes_cli.auth import PROVIDER_REGISTRY
+
+    launch, secondary = homes
+    _install(launch, "shared-provider")
+    _install(secondary, "shared-provider")
+    first = providers.get_provider_profile("shared-provider")
+    second = _bound(secondary, lambda: providers.get_provider_profile("shared-provider"))
+    assert first is not None and second is not None and first is not second
+
+    (launch / "config.yaml").write_text("plugins:\n  disabled: [shared-provider]\n", encoding="utf-8")
+    providers.refresh_bound_home()
+
+    assert providers.get_provider_profile("shared-provider") is None
+    assert "shared-provider" not in PROVIDER_REGISTRY
+    assert _bound(secondary, lambda: providers.get_provider_profile("shared-provider")) is second
+    assert _bound(secondary, lambda: "shared-provider" in PROVIDER_REGISTRY)
+
+
+def test_disabling_an_alias_override_restores_it_only_in_that_home(homes):
+    import providers
+    from hermes_cli.auth import PROVIDER_REGISTRY
+
+    launch, secondary = homes
+    bundled = providers.get_provider_profile("claude")
+    assert bundled is not None
+    for home in (launch, secondary):
+        _install(home, "local-provider")
+        (home / "plugins" / "local-provider" / "__init__.py").write_text(
+            _PLUGIN.format(name="local-provider").replace("local-provider-alias", "claude"), encoding="utf-8")
+    providers.refresh_bound_home()
+    other = _bound(secondary, lambda: providers.get_provider_profile("claude"))
+    assert providers.get_provider_profile("claude").name == "local-provider"
+    assert other is not None and other.name == "local-provider"
+
+    (launch / "config.yaml").write_text("plugins:\n  disabled: [local-provider]\n", encoding="utf-8")
+    providers.refresh_bound_home()
+
+    assert providers.get_provider_profile("claude") is bundled
+    assert PROVIDER_REGISTRY["claude"].id == bundled.name
+    assert _bound(secondary, lambda: providers.get_provider_profile("claude")) is other
+    assert _bound(secondary, lambda: PROVIDER_REGISTRY["claude"].id) == "local-provider"

@@ -182,7 +182,7 @@ def tree_fingerprint(plugin_dir: Path) -> str:
     return hashlib.sha1("\n".join(entries).encode("utf-8"), usedforsecurity=False).hexdigest()[:12]
 
 
-def import_into_layer(plugin_dir: Path, source: str, base_name: str) -> None:
+def import_into_layer(plugin_dir: Path, source: str, base_name: str, revision: int) -> None:
     """Import *plugin_dir* into the layer being scanned unless that exact tree is already live there; an
     updated tree replaces the live one only once it imported completely.
 
@@ -206,17 +206,21 @@ def import_into_layer(plugin_dir: Path, source: str, base_name: str) -> None:
         in_flight = _in_flight.get(module_name)
         if in_flight is None:
             done = threading.Event()
-            _in_flight[module_name] = (done, threading.get_ident())
+            _in_flight[module_name] = (done, threading.get_ident(), revision)
     if in_flight is not None:
-        done, importer = in_flight
+        done, importer, importing_revision = in_flight
         # The importer is this thread when the plugin's own import re-enters the scan of its home: that
         # outer import publishes on completion.
-        if importer != threading.get_ident() and not done.wait(_IMPORT_WAIT_SECONDS):
-            logger.warning("Provider plugin %s is still importing on another thread after %ss; continuing "
-                           "without it for this lookup", plugin_dir.name, _IMPORT_WAIT_SECONDS)
+        if importer != threading.get_ident():
+            if not done.wait(_IMPORT_WAIT_SECONDS):
+                logger.warning("Provider plugin %s is still importing on another thread after %ss; continuing "
+                               "without it for this lookup", plugin_dir.name, _IMPORT_WAIT_SECONDS)
+            elif importing_revision != revision:
+                # The import we waited for was revoked. A later enable must publish the tree again.
+                import_into_layer(plugin_dir, source, base_name, revision)
         return
     try:
-        _import_and_publish(layer, plugin_dir, source, base_name, module_name, fingerprint, live)
+        _import_and_publish(layer, plugin_dir, source, base_name, module_name, fingerprint, live, revision)
     finally:
         with _in_flight_lock:
             del _in_flight[module_name]
@@ -224,7 +228,7 @@ def import_into_layer(plugin_dir: Path, source: str, base_name: str) -> None:
 
 
 # Versioned module name (per home, plugin and tree) -> (set when its import finished, importing thread).
-_in_flight: dict[str, tuple[threading.Event, int]] = {}
+_in_flight: dict[str, tuple[threading.Event, int, int]] = {}
 _in_flight_lock = threading.Lock()
 # How long a scan waits for another thread's import of the same tree. Plugin imports take well under a
 # second; the bound only matters in the lock-order cycle described in :func:`import_into_layer`.
@@ -235,7 +239,7 @@ _completed: dict[str, tuple[object, object]] = {}
 
 
 def _import_and_publish(layer, plugin_dir: Path, source: str, base_name: str, module_name: str,
-                        fingerprint: str, live: tuple[str, str] | None) -> None:
+                        fingerprint: str, live: tuple[str, str] | None, revision: int) -> None:
     import providers as P
 
     completed = _completed.get(module_name)
@@ -244,8 +248,8 @@ def _import_and_publish(layer, plugin_dir: Path, source: str, base_name: str, mo
         # bytes and mtimes restored): importing it again would be a no-op that registers nothing, so publish
         # what that import registered.
         staging = completed[1]
-        _publish(layer, base_name, module_name, fingerprint, staging, replacing=live is not None)
-        layer.errors.pop(plugin_dir.name, None)
+        if _publish(layer, base_name, module_name, fingerprint, staging, revision, replacing=live is not None):
+            layer.errors.pop(plugin_dir.name, None)
         return
     staging = P._HomeLayer()
     token = P._REGISTRATION_TARGET.set(staging)
@@ -261,11 +265,11 @@ def _import_and_publish(layer, plugin_dir: Path, source: str, base_name: str, mo
     if module_name in sys.modules or module_name in staging.hosted:
         if module_name in sys.modules:
             _completed[module_name] = (sys.modules[module_name], staging)
-        _publish(layer, base_name, module_name, fingerprint, staging, replacing=live is not None)
-        layer.errors.pop(plugin_dir.name, None)
-        if live is not None:
-            logger.info("Provider plugin %s changed on disk; new sessions use the updated version",
-                        plugin_dir.name)
+        if _publish(layer, base_name, module_name, fingerprint, staging, revision, replacing=live is not None):
+            layer.errors.pop(plugin_dir.name, None)
+            if live is not None:
+                logger.info("Provider plugin %s changed on disk; new sessions use the updated version",
+                            plugin_dir.name)
         return
     # A failed import leaves the previous version serving; drop what it half-loaded so a retry is clean.
     prefix = module_name + "."
@@ -275,7 +279,27 @@ def _import_and_publish(layer, plugin_dir: Path, source: str, base_name: str, mo
         layer.errors[plugin_dir.name] = error
 
 
-def _publish(layer, base_name: str, module_name: str, fingerprint: str, staging, *, replacing: bool) -> None:
+def withdraw_from_layer(layer, base_name: str) -> None:
+    """Remove one disabled plugin's registrations from its home, retaining old client objects."""
+    import providers as P
+
+    with P._HOME_LAYERS_LOCK:
+        layer.revocations[base_name] = layer.revocations.get(base_name, 0) + 1
+        live = layer.trees.pop(base_name, None)
+        previous = {name for name, owner in layer.owner.items() if owner == base_name}
+        if live is None and not previous:
+            return
+        layer.aliases = {alias: target for alias, target in layer.aliases.items() if target not in previous}
+        for name in previous:
+            layer.registry.pop(name, None)
+            del layer.owner[name]
+        if live is not None:
+            layer.hosted.discard(live[1])
+        P._REGISTRY_GENERATION += 1
+
+
+def _publish(layer, base_name: str, module_name: str, fingerprint: str, staging, revision: int,
+             *, replacing: bool) -> bool:
     """Swap *base_name*'s registrations in *layer* for *staging*'s. Lookups take no lock, so a name kept by the
     new release is overwritten in place and the alias table is replaced whole: a reader sees the old entry or
     the new one, never neither. A first import keeps the scan's last-writer-wins order; a reload never takes a
@@ -283,6 +307,8 @@ def _publish(layer, base_name: str, module_name: str, fingerprint: str, staging,
     import providers as P
 
     with P._HOME_LAYERS_LOCK:
+        if layer.revocations.get(base_name, 0) != revision:
+            return False
         previous = {n for n, owner in layer.owner.items() if owner == base_name}
         for name, profile in staging.registry.items():
             if replacing and layer.owner.get(name, base_name) != base_name:
@@ -302,3 +328,4 @@ def _publish(layer, base_name: str, module_name: str, fingerprint: str, staging,
         layer.hosted.update(staging.hosted)
         layer.trees[base_name] = (fingerprint, module_name)
         P._REGISTRY_GENERATION += 1
+        return True

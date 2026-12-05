@@ -54,7 +54,13 @@ class HomeScopedRegistry(dict):
     def _view(self, key: str, row: Any, resolve: Callable[[str], tuple]) -> Any:
         """*row* (stored under *key*) for the bound home; None = hidden there."""
         if key != row.id:
-            claimant = resolve(key)[0]
+            claimant, shared_alias = resolve(key)
+            if claimant is None and row.id in PLUGIN_MIRRORED_PROVIDERS:
+                # A disabled home plugin may have shadowed a shared alias. Keep the
+                # raw row for other homes, but restore this home's shared view.
+                user, shared = resolve(row.id)
+                if user is None and shared is None:
+                    claimant = shared_alias
             if claimant is not None and claimant.name != row.id:
                 row = dict.get(self, claimant.name)
                 if row is None or row.id != claimant.name:

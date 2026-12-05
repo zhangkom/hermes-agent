@@ -108,6 +108,8 @@ class _HomeLayer:
     # ``providers.plugin_reload`` compares and swaps when a plugin is updated (#153300)
     trees: dict[str, tuple[str, str]] = field(default_factory=dict)
     owner: dict[str, str] = field(default_factory=dict)
+    # A disabled plugin invalidates imports already in flight for this home.
+    revocations: dict[str, int] = field(default_factory=dict)
 
 
 _HOME_LAYERS: dict[str, _HomeLayer] = {}
@@ -692,25 +694,33 @@ def _import_plugin_dir(plugin_dir: Path, source: str, *, home_key: str = "") -> 
     """
     if not (plugin_dir / "__init__.py").exists():
         return
-    if source != "bundled" and _plugin_disabled(plugin_dir):
-        logger.debug("Skipping disabled provider plugin %s (plugins.disabled)", plugin_dir.name)
-        return
-    if source != "bundled" and _plugin_recalled(plugin_dir):
-        return
     if source == "bundled":
         # A stable import path (``plugins.model_providers.<name>``) so relative imports work.
         _exec_plugin_module(plugin_dir, source, f"plugins.model_providers.{plugin_dir.name.replace('-', '_')}")
         return
+    layer = _REGISTRATION_TARGET.get()
+    module_name = _user_module_name(plugin_dir, home_key)
+    with _HOME_LAYERS_LOCK:
+        revision = layer.revocations.get(module_name, 0) if layer is not None else 0
+    if _plugin_disabled(plugin_dir):
+        if layer is not None:
+            from providers.plugin_reload import withdraw_from_layer
+
+            withdraw_from_layer(layer, module_name)
+        logger.debug("Skipping disabled provider plugin %s (plugins.disabled)", plugin_dir.name)
+        return
+    if _plugin_recalled(plugin_dir):
+        return
     # User plugins load under a per-home module name so profiles don't alias each other.
-    _import_user_plugin_dir(plugin_dir, source, _user_module_name(plugin_dir, home_key))
+    _import_user_plugin_dir(plugin_dir, source, module_name, revision)
 
 
-def _import_user_plugin_dir(plugin_dir: Path, source: str, module_name: str) -> None:
+def _import_user_plugin_dir(plugin_dir: Path, source: str, module_name: str, revision: int) -> None:
     """Import a ``$HERMES_HOME`` plugin: into the layer being scanned through ``providers.plugin_reload``,
     which also swaps in an updated tree whole (#153300); outside a scan (``plugin_dev``) directly."""
     if _REGISTRATION_TARGET.get() is not None:
         from providers.plugin_reload import import_into_layer
-        import_into_layer(plugin_dir, source, module_name)
+        import_into_layer(plugin_dir, source, module_name, revision)
     else:
         _import_user_module(plugin_dir, source, module_name)
 

@@ -130,3 +130,46 @@ def test_enabling_a_disabled_plugin_finds_it_without_touching_the_plugin_dirs(he
     config.write_text("plugins:\n  disabled: []\n", encoding="utf-8")
 
     assert providers.get_provider_profile("installed-acp").base_url == "acp://installed-acp"
+
+
+def test_disabling_a_user_override_restores_the_bundled_provider(hermes_home):
+    import providers
+    from hermes_cli.auth import PROVIDER_REGISTRY
+
+    bundled = providers.get_provider_profile("anthropic")
+    assert bundled is not None
+    _write_plugin(hermes_home / "plugins" / "local-anthropic", name="anthropic",
+                  manifest="name: local-anthropic\nkind: model-provider\n")
+    providers.refresh_bound_home()
+    assert providers.get_provider_profile("anthropic").base_url == "acp://anthropic"
+
+    (hermes_home / "config.yaml").write_text(
+        "plugins:\n  disabled: [local-anthropic]\n", encoding="utf-8")
+    providers.refresh_bound_home()
+
+    assert providers.get_provider_profile("anthropic") is bundled
+    assert PROVIDER_REGISTRY["anthropic"].inference_base_url == bundled.base_url
+    assert providers.get_provider_profile("anthropic-alias") is None
+
+
+def test_disabling_a_user_plugin_restores_a_shadowed_builtin_alias(hermes_home):
+    import providers
+    from hermes_cli.auth import PROVIDER_REGISTRY
+
+    bundled = providers.get_provider_profile("claude")
+    assert bundled is not None
+    plugin = hermes_home / "plugins" / "local-provider"
+    _write_plugin(plugin, name="local-provider", manifest="name: local-provider\nkind: model-provider\n")
+    (plugin / "__init__.py").write_text(
+        _PROFILE_SOURCE.format(name="local-provider").replace('"local-provider-alias"', '"claude"'),
+        encoding="utf-8",
+    )
+    providers.refresh_bound_home()
+    assert providers.get_provider_profile("claude").name == "local-provider"
+    assert PROVIDER_REGISTRY["claude"].id == "local-provider"
+
+    (hermes_home / "config.yaml").write_text("plugins:\n  disabled: [local-provider]\n", encoding="utf-8")
+    providers.refresh_bound_home()
+
+    assert providers.get_provider_profile("claude") is bundled
+    assert PROVIDER_REGISTRY["claude"].id == bundled.name
