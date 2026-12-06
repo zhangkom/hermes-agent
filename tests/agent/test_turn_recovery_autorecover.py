@@ -157,3 +157,14 @@ def test_interrupt_during_ladder_wait_returns_interrupted_result():
     verdict, retry = _settle(agent, _Err(503, "down"))
     assert verdict.action == "return" and verdict.result["interrupted"] is True
     assert retry.auto_recovery_cycles_used == 1
+
+
+@pytest.mark.parametrize(
+    ("platform", "stop_hint"),
+    [("cli", "press Ctrl+C to stop"), ("tui", "press Esc to stop"), ("desktop", "press Esc to stop")],
+)
+def test_ladder_announces_the_surface_stop_control(platform, stop_hint):
+    agent = _Agent(platform=platform)
+    _settle(agent, _Err(503, "down"))
+    assert stop_hint in agent.statuses[0]
+    assert agent.waits == agent.statuses
