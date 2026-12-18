@@ -2,9 +2,11 @@
 ``commandcode-anthropic`` (anthropic_messages, Bearer auth — see
 ``agent/anthropic_adapter.py``). Same key and base URL for both."""
 
+import hashlib
 import json
 import logging
 import urllib.request
+import uuid
 
 from hermes_cli.urllib_security import open_credentialed_url
 from providers import get_provider_profile, register_provider
@@ -18,6 +20,12 @@ _COMMANDCODE_MODELS_URL = f"{_COMMANDCODE_BASE}/models"
 
 class CommandCodeProfile(ProviderProfile):
     """CommandCode — OpenAI-compatible chat completions endpoint."""
+
+    def session_affinity_headers(self, *, base_url: str, session_id: str = "") -> dict[str, str]:
+        # Opaque ASCII satisfies the relay's 256-byte limit without disclosing the
+        # conversation id. Stateless requests still need a valid session header.
+        key = hashlib.sha256(session_id.encode("utf-8")).hexdigest() if session_id else uuid.uuid4().hex
+        return {"CommandCode-Session-Id": key}
 
     def fetch_models(
         self, *, api_key: str | None = None, base_url: str | None = None, timeout: float = 8.0
@@ -77,6 +85,7 @@ commandcode = CommandCodeProfile(
     env_vars=("COMMANDCODE_API_KEY", "COMMANDCODE_BASE_URL"),
     display_name="CommandCode", description="CommandCode — 20+ models via OpenAI-compatible API",
     signup_url="https://commandcode.ai/", base_url=_COMMANDCODE_BASE, models_url=_COMMANDCODE_MODELS_URL,
+    hostnames=("api.commandcode.ai",),
     fallback_models=(
         "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4-flash", "Qwen/Qwen3.7-Max", "Qwen/Qwen3.6-Plus",
         "moonshotai/Kimi-K2.6", "zai-org/GLM-5.1", "MiniMaxAI/MiniMax-M2.7", "stepfun/Step-3.5-Flash",
@@ -91,6 +100,7 @@ commandcode_anthropic = CommandCodeAnthropicProfile(
     display_name="CommandCode (Anthropic)",
     description="CommandCode — Claude models via Anthropic Messages API",
     signup_url="https://commandcode.ai/", base_url=_COMMANDCODE_BASE, models_url=_COMMANDCODE_MODELS_URL,
+    hostnames=("api.commandcode.ai",),
     fallback_models=("claude-sonnet-4-6", "claude-opus-4-7", "claude-haiku-4-5-20251001"),
     default_aux_model="claude-haiku-4-5-20251001",
 )

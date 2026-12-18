@@ -597,6 +597,10 @@ class ProviderProfile:
         first attempt of a user turn's first API call (attribution). Pure: core memoizes the answer per argument set."""
         return {}
 
+    def session_affinity_headers(self, *, base_url: str, session_id: str = "") -> dict[str, str]:
+        """Per-conversation headers for all requests on this provider's route."""
+        return {}
+
     def max_tokens_param(self, *, base_url: str, model: str = "") -> str | None:
         """``"max_completion_tokens"`` / ``"max_tokens"`` for requests to *base_url*, or None for the
         core heuristic (direct OpenAI / Azure host or newer OpenAI model families). Pure: memoized per arguments."""

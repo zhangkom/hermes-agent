@@ -161,3 +161,65 @@ def test_stateless_oneshot_still_sends_an_opencode_session_header(out_of_turn):
 
     assert opencode_session_headers("opencode-go", None, session_id=None).get("x-opencode-session")
     assert opencode_session_headers("openrouter", "https://openrouter.ai/api/v1", session_id=None) == {}
+
+
+@pytest.mark.parametrize("provider,api_mode", [
+    ("commandcode", "chat_completions"),
+    ("commandcode-anthropic", "anthropic_messages"),
+    ("commandcode", "codex_responses"),
+    ("custom", "chat_completions"),
+])
+def test_commandcode_conversation_header_for_every_transport(provider, api_mode, out_of_turn):
+    url = "https://api.commandcode.ai/provider/v1"
+    agent = _agent(provider, "test-model", url, api_mode)
+    first = build_api_kwargs(agent, _MSGS)["extra_headers"]["CommandCode-Session-Id"]
+    second = build_api_kwargs(agent, _MSGS)["extra_headers"]["CommandCode-Session-Id"]
+    assert first == second
+    assert first.isascii() and 0 < len(first) <= 256
+
+    agent.session_id = "another-conversation"
+    other = build_api_kwargs(agent, _MSGS)["extra_headers"]["CommandCode-Session-Id"]
+    assert first != other
+
+    unrelated = _agent("openrouter", "x", "https://openrouter.ai/api/v1")
+    assert "CommandCode-Session-Id" not in (build_api_kwargs(unrelated, _MSGS).get("extra_headers") or {})
+
+
+def test_commandcode_auxiliary_requests_and_stateless_calls(out_of_turn):
+    url = "https://api.commandcode.ai/provider/v1"
+    token = aux.set_runtime_main("commandcode", "x", base_url=url, session_id="chat-1")
+    try:
+        first = aux._build_call_kwargs("commandcode", "x", _MSGS, base_url=url)
+        second = aux._build_call_kwargs("commandcode", "x", _MSGS, base_url=url)
+        assert first["extra_headers"]["CommandCode-Session-Id"] == second["extra_headers"]["CommandCode-Session-Id"]
+    finally:
+        aux._RUNTIME_MAIN_CONTEXT.reset(token)
+    standalone = aux._build_call_kwargs("commandcode", "x", _MSGS, base_url=url)
+    assert standalone["extra_headers"]["CommandCode-Session-Id"]
+
+    from agent.opencode_affinity import merge_session_affinity_headers
+    pinned = {"extra_headers": {"CommandCode-Session-Id": "explicit"}}
+    merge_session_affinity_headers(pinned, "commandcode", url, "chat-1")
+    assert pinned["extra_headers"]["CommandCode-Session-Id"] == "explicit"
+
+
+def test_commandcode_chat_sdk_receives_session_header(out_of_turn):
+    import httpx
+    from openai import OpenAI
+
+    seen = []
+    def respond(request):
+        seen.append(request.headers.get("CommandCode-Session-Id"))
+        return httpx.Response(200, json={
+            "id": "reply", "object": "chat.completion", "created": 1, "model": "test-model",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        })
+
+    url = "https://api.commandcode.ai/provider/v1"
+    agent = _agent("commandcode", "test-model", url)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        client = OpenAI(api_key="test", base_url=url, http_client=http)
+        for _ in range(2):
+            result = client.chat.completions.create(**build_api_kwargs(agent, _MSGS))
+            assert result.choices[0].message.content == "ok"
+    assert len(seen) == 2 and seen[0] and seen[0] == seen[1]

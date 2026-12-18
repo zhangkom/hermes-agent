@@ -304,6 +304,7 @@ meaning says otherwise.
 | `api_mode_for_model()` | Wire this provider serves a model on; `api_key` given only at resolution time | `None` (static `api_mode`) |
 | `client_headers()` | Default headers for a client built for `base_url` (`has_images` for image requests) | `None` (static `default_headers`) |
 | `request_headers()` | Per-request `extra_headers` for `base_url`; `user_initiated` on a turn's first call | `{}` |
+| `session_affinity_headers()` | Conversation-scoped headers for main and auxiliary requests across transports; an empty session ID indicates a stateless request | `{}` |
 | `max_tokens_param()` | `"max_completion_tokens"` or `"max_tokens"` for `base_url` | `None` (core heuristic) |
 | `listed()` | Whether discovery surfaces may offer the provider | `True` unless `hidden` with no pool row |
 | `create_client()` | Provider-specific client object (ACP shim, native SDK) | `None` (standard client) |

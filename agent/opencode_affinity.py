@@ -141,6 +141,13 @@ def merge_session_affinity_headers(
     """
     headers = opencode_session_headers(provider, base_url, session_id)
     headers.update(custom_provider_session_affinity_headers(base_url, session_id))
+    from agent.provider_route_hooks import route_answer
+
+    profile_headers = route_answer(
+        "session_affinity_headers", provider=provider or "", base_url=base_url or "",
+        session_id=resolve_affinity_key(session_id),
+    )
+    headers.update(profile_headers or {})
     if headers:
         existing = kwargs.get("extra_headers")
         merged = dict(existing) if isinstance(existing, dict) else {}
