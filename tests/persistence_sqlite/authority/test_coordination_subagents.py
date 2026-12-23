@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 from hermes_constants import get_hermes_home, profile_tombstone_path
+from persistence import CorruptStoreError
 from persistence.authority.subagents import SubagentState, SubagentWrite
 from persistence.sqlite import SQLiteBackend
 from tests.contracts._scopes import profile_scope
@@ -54,3 +57,21 @@ def test_a_store_without_the_table_gains_it_on_open(backend, scope_a):
             assert columns and _columns(conn) == columns
     finally:
         reopened.close()
+
+
+def test_corrupt_subagent_document_raises_store_error_on_all_record_reads(backend, scope_a):
+    coord = backend.open(scope_a).coordination
+    record = SubagentWrite(state=SubagentState.RUNNING, pinned=True, stop_cause=None, owner_pid=1,
+                           owner_started_at=1, document={"goal": "g"}, expires_at=None)
+    assert coord.put_subagent(subagent_id="sa", write=record, expected=None)
+    assert coord.get_subagent(subagent_id="sa").document == {"goal": "g"}
+    with sqlite3.connect(store_for(scope_a)) as conn:
+        conn.execute("UPDATE resumable_subagents SET record_json=? WHERE subagent_id=?", ("{bad", "sa"))
+    for read in (
+        lambda: coord.get_subagent(subagent_id="sa"),
+        lambda: coord.list_inflight_subagents(),
+        lambda: coord.list_pinned_subagents(max_resumable=5),
+    ):
+        with pytest.raises(CorruptStoreError) as caught:
+            read()
+        assert isinstance(caught.value.__cause__, ValueError)
