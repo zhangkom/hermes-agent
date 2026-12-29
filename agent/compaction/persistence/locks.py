@@ -150,15 +150,15 @@ def resolve_context_compression_timeouts(compression_cfg: Optional[dict] = None)
                 ceiling = float(cfg["context_total_ceiling_seconds"])
     if idle > 0:
         ceiling = max(ceiling, idle)
-        # #114594: the aux summary attempt legitimately needs up to its own budget (floor 300s), while the
-        # host idle watchdog defaults to 120s. Clamp the idle window up to at least the effective aux
-        # compression timeout so prep/chunking work with no streamed tokens yet is not cut off. Only raises:
-        # an explicit cfg value above the aux budget is kept, and idle never exceeds the ceiling.
-        from agent.auxiliary_client import _effective_aux_timeout
+        # Give silent prep the attempt budget (#114594) unless the operator set a
+        # separate stall window. In that case leave the rest of the shared ceiling
+        # available to the fallback chain. Never shorten the host's own idle window.
+        from agent.auxiliary_client import _effective_aux_timeout, _get_task_no_progress_timeout
         _aux_budget = float(_effective_aux_timeout("compression", None))
         if _aux_budget > 0:
             ceiling = max(ceiling, _aux_budget)
-            idle = max(idle, min(_aux_budget, ceiling))
+            progress = _get_task_no_progress_timeout("compression")
+            idle = max(idle, min(_aux_budget, progress or _aux_budget))
     return idle, ceiling
 
 

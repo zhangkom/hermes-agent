@@ -136,6 +136,15 @@ class TestResolveContextCompressionTimeouts:
         assert resolve_context_compression_timeouts({}) == (900.0, 900.0)
         assert resolve_context_compression_timeouts({"context_timeout_seconds": 0}) == (0.0, 600.0)
 
+    def test_explicit_no_progress_budget_leaves_room_for_stall_fallback(self, monkeypatch):
+        import agent.auxiliary_client as aux
+
+        monkeypatch.setattr(aux, "_effective_aux_timeout", lambda task, timeout: 1800.0)
+        cfg = {"no_progress_timeout": 300}
+        monkeypatch.setattr(aux, "_get_auxiliary_task_config", lambda task: cfg if task == "compression" else {})
+        assert resolve_context_compression_timeouts({}) == (300.0, 1800.0)
+        assert resolve_context_compression_timeouts({"context_timeout_seconds": 480}) == (480.0, 1800.0)
+
     def test_ceiling_clamped_to_idle(self):
         idle, ceiling = resolve_context_compression_timeouts(
             {

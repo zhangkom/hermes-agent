@@ -140,17 +140,22 @@ def chat_stream_windows(client: Any, kwargs: dict, task: Optional[str]) -> tuple
     the first token: the main loop's cloud stale patience for the routed provider (its explicit
     ``providers.<id>.stale_timeout_seconds``, else context-scaled with the reasoning-model floor), so
     a model thinking silently on a large prompt is not cut; local servers keep their silent prefill
-    on the request timeout (None). Both are capped at the request timeout."""
+    on the request timeout (None) unless compression has an explicit progress window.
+    Both are capped at the request timeout."""
     from agent.auxiliary_client import (
         _AUX_STREAM_NO_PROGRESS_TIMEOUT_SECONDS, _RELAY_AUX_CALL_CONTEXT, _get_task_no_progress_timeout)
     from agent.chat_completion_helpers import _cloud_stale_timeout_for
-    from agent.process_transport import waits_like_local
-    window = _get_task_no_progress_timeout(task or "") or _AUX_STREAM_NO_PROGRESS_TIMEOUT_SECONDS
+    from agent.process_transport import is_local_server, waits_like_local
+    configured = _get_task_no_progress_timeout(task or "")
+    window = configured or _AUX_STREAM_NO_PROGRESS_TIMEOUT_SECONDS
     first = None
     provider = (_RELAY_AUX_CALL_CONTEXT.get() or {}).get("stream_provider") or ""
-    if not waits_like_local(getattr(client, "base_url", ""), provider):
+    base_url = getattr(client, "base_url", "")
+    if not waits_like_local(base_url, provider):
         route = SimpleNamespace(provider=provider, model=kwargs.get("model"))
         first = max(window, _cloud_stale_timeout_for(route, kwargs))
+    elif task == "compression" and configured is not None and is_local_server(base_url, provider):
+        first = configured
     timeout = kwargs.get("timeout")
     if isinstance(timeout, (int, float)) and timeout > 0:
         window = min(window, float(timeout))

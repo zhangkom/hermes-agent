@@ -367,6 +367,15 @@ class TestAggregateChatStream:
         assert _should_skip_same_provider_retry(
             "compression", _classify_failure(excinfo.value, "", None, None))
 
+    def test_local_compression_prefill_honors_only_an_explicit_progress_window(self, sse, monkeypatch):
+        gates, call = sse
+        monkeypatch.setattr("agent.model_metadata.is_local_endpoint", lambda _url: True)
+        gates["release"].set()
+        with pytest.raises(TimeoutError, match="produced no output within 0.4s"):
+            call("slow", "compression")
+        monkeypatch.setattr("agent.auxiliary_client._get_task_no_progress_timeout", lambda task: None)
+        assert call("slow", "compression").choices[0].message.content == "partial"
+
     @pytest.mark.parametrize("case", ["reasoning_before_first_token", "provider_stale_timeout_before_first_token",
                                       "stall_after_terminal_usage", "late_timer_after_pool_reuse"])
     def test_watchdog_only_cuts_its_own_unfinished_stream(self, sse, case, monkeypatch):
