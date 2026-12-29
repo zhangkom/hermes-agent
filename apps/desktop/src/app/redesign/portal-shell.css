@@ -214,6 +214,29 @@ html[data-hermes-desktop-host='browser'][data-shell='portal'] .portal-header-dra
     pointer-events: none;
   }
 
+  /* An opaque corner would cover the window material outside the frame's own rounded border.
+     Clip only the paint strips on the sidebar side. A pane-only window has a zero rail edge. */
+  :root[data-shell='portal'][data-hermes-glass]:not([data-hermes-glass-scope='sidebar'])
+    [data-slot='layout-tree']::before,
+  :root[data-shell='portal'][data-hermes-glass]:not([data-hermes-glass-scope='sidebar'])
+    [data-slot='layout-tree']::after {
+    content: none;
+  }
+
+  :root[data-shell='portal'][data-hermes-glass][data-hermes-glass-scope='sidebar'] [data-slot='layout-tree'] {
+    --rail-corner: min(var(--glass-rail-edge, 0px), var(--portal-radius-frame));
+
+    &::before,
+    &::after {
+      clip-path: inset(0 0 0 var(--rail-corner));
+    }
+
+    &:dir(rtl)::before,
+    &:dir(rtl)::after {
+      clip-path: inset(0 var(--rail-corner) 0 0);
+    }
+  }
+
   :root[data-shell='portal'] [data-slot='layout-tree']::before {
     inset-block-start: -1px;
     background:

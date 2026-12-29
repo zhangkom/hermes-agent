@@ -19,6 +19,7 @@ interface Region {
 
 interface Regions {
   content: Region
+  corners: number[]
   sidebar: Region
 }
 
@@ -143,9 +144,17 @@ async function measure(page: Page): Promise<Regions> {
       return { alpha: Math.round(alpha / pixels), lcd: edges ? lcd / edges : 0 }
     }
 
-    const edge = Math.round(document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect().right)
+    const rail = document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect()
+    const left = Math.round(rail.left)
+    const right = Math.round(rail.right)
+    const frame = document.querySelector('[data-slot="layout-tree"]')!.getBoundingClientRect()
+    const corners = [frame.left + 2, frame.right - 3].flatMap(x =>
+      [frame.top + 2, frame.bottom - 3].map(y => at(Math.round(x), Math.round(y), 3))
+    )
 
-    return { content: region(edge + 20, 1080), sidebar: region(20, edge - 20) }
+    const content = document.documentElement.dir === 'rtl' ? region(20, left - 20) : region(right + 20, 1080)
+
+    return { content, corners, sidebar: region(left + 20, right - 20) }
   }, shot)
 }
 
@@ -187,6 +196,24 @@ async function contentDifference(page: Page, a: Buffer, b: Buffer): Promise<numb
     [a.toString('base64'), b.toString('base64')]
   )
 }
+
+test('Glass shows through the rounded frame corners on the material side only', async () => {
+  const page = await glassWindow('window')
+  const translucent = async () => (await measure(page)).corners.map(alpha => alpha < 250)
+
+  expect(await translucent()).toEqual([true, true, true, true])
+  await page.evaluate(() => (window as unknown as FixtureWindow).setGlass('sidebar'))
+  expect(await translucent()).toEqual([true, true, false, false])
+  await page.evaluate(() => {
+    const host = window as unknown as FixtureWindow
+    document.documentElement.dir = 'rtl'
+    host.setGlass('sidebar')
+  })
+  expect(await translucent()).toEqual([false, false, true, true])
+  await page.evaluate(() => document.documentElement.style.setProperty('--glass-rail-edge', '0px'))
+  expect(await translucent()).toEqual([false, false, false, false])
+  await page.close()
+})
 
 test('the control: an opaque window keeps LCD text and hides what is behind it', async () => {
   const page = await glassWindow(null)

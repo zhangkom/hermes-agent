@@ -21,7 +21,7 @@ root.dataset.artworkDark = 'vanilla'
 
 document.getElementById('root')!.innerHTML = `
   <div data-contrib-shell="" class="flex h-full min-h-0 w-screen flex-col bg-(--ui-bg-chrome) text-(--ui-text-primary)">
-    <div class="flex h-full min-h-0">
+    <div data-slot="layout-tree" class="relative flex h-full min-h-0">
       <div data-tree-group="sessions" data-zone-pane="sessions" class="relative flex h-full w-[320px] flex-col">
         <div data-slot="sidebar" class="portal-sidebar bg-sidebar flex h-full w-[320px] flex-col p-4">
           ${`<p ${TEXT}>${LINE}</p>`.repeat(12)}
@@ -51,10 +51,9 @@ const setGlass = (scope: GlassScope | null) => {
 
   root.setAttribute('data-hermes-glass-scope', scope)
   root.style.setProperty('--translucency-glass-keep', '71%')
-  root.style.setProperty(
-    '--glass-rail-edge',
-    `${Math.round(document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect().right)}px`
-  )
+  const rail = document.querySelector('[data-slot="sidebar"]')!.getBoundingClientRect()
+  const edge = root.dir === 'rtl' ? window.innerWidth - rail.left : rail.right
+  root.style.setProperty('--glass-rail-edge', `${Math.round(edge)}px`)
 }
 
 Object.assign(window, { setGlass })
